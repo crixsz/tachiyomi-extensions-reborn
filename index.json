@@ -11,37 +11,37 @@
         "name": "NHentai",
         "packageName": "eu.kanade.tachiyomi.revived.all.nhentai",
         "resources": {
-          "apkUrl": "https://github.com/crixsz/tachiyomi-extensions-reborn/raw/repo/apk/tachiyomi-all.nhentai-revived-v1.4.39-release.apk",
+          "apkUrl": "https://github.com/crixsz/tachiyomi-extensions-reborn/raw/repo/apk/tachiyomi-all.nhentai-revived-v1.4.40-release.apk",
           "iconUrl": "https://github.com/crixsz/tachiyomi-extensions-reborn/raw/repo/icon/eu.kanade.tachiyomi.revived.all.nhentai.png"
         },
         "extensionLib": "1.4",
-        "versionCode": "39",
-        "versionName": "1.4.39",
+        "versionCode": "40",
+        "versionName": "1.4.40",
         "contentWarning": "CONTENT_WARNING_NSFW",
         "sources": [
           {
             "id": "3122156392225024195",
             "name": "NHentai",
             "language": "en",
-            "homeUrl": "https://nhentai.net"
+            "homeUrl": "https://nhentai.to"
           },
           {
             "id": "4726175775739752699",
             "name": "NHentai",
             "language": "ja",
-            "homeUrl": "https://nhentai.net"
+            "homeUrl": "https://nhentai.to"
           },
           {
             "id": "2203215402871965477",
             "name": "NHentai",
             "language": "zh",
-            "homeUrl": "https://nhentai.net"
+            "homeUrl": "https://nhentai.to"
           },
           {
             "id": "7309872737163460316",
             "name": "NHentai",
             "language": "all",
-            "homeUrl": "https://nhentai.net"
+            "homeUrl": "https://nhentai.to"
           }
         ]
       },
