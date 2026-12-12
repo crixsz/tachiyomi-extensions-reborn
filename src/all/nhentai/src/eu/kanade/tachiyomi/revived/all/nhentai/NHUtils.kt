@@ -6,67 +6,43 @@ import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 
 object NHUtils {
-    fun getArtists(document: Document): String {
-        val artists = document.select("#tags > div:nth-child(4) > span > a .name")
-        return artists.joinToString(", ") { it.cleanTag() }
-    }
+    fun getArtists(document: Document): String =
+        document.getTagNames("Artists").joinToString(", ")
 
-    fun getGroups(document: Document): String? {
-        val groups = document.select("#tags > div:nth-child(5) > span > a .name")
-        return if (groups.isNotEmpty()) {
-            groups.joinToString(", ") { it.cleanTag() }
-        } else {
-            null
-        }
-    }
+    fun getGroups(document: Document): String? =
+        document.getTagNames("Groups").takeIf(List<String>::isNotEmpty)?.joinToString(", ")
 
     fun getTagDescription(document: Document): String {
         val stringBuilder = StringBuilder()
 
-        val categories = document.select("#tags > div:nth-child(7) > span > a .name")
-        if (categories.isNotEmpty()) {
+        document.getTagNames("Categories").takeIf(List<String>::isNotEmpty)?.let { categories ->
             stringBuilder.append("Categories: ")
-            stringBuilder.append(categories.joinToString(", ") { it.cleanTag() })
+            stringBuilder.append(categories.joinToString(", "))
             stringBuilder.append("\n\n")
         }
 
-        val parodies = document.select("#tags > div:nth-child(1) > span > a .name")
-        if (parodies.isNotEmpty()) {
+        document.getTagNames("Parodies").takeIf(List<String>::isNotEmpty)?.let { parodies ->
             stringBuilder.append("Parodies: ")
-            stringBuilder.append(parodies.joinToString(", ") { it.cleanTag() })
+            stringBuilder.append(parodies.joinToString(", "))
             stringBuilder.append("\n\n")
         }
 
-        val characters = document.select("#tags > div:nth-child(2) > span > a .name")
-        if (characters.isNotEmpty()) {
+        document.getTagNames("Characters").takeIf(List<String>::isNotEmpty)?.let { characters ->
             stringBuilder.append("Characters: ")
-            stringBuilder.append(characters.joinToString(", ") { it.cleanTag() })
+            stringBuilder.append(characters.joinToString(", "))
         }
 
         return stringBuilder.toString()
     }
 
-    fun getTags(document: Document): String {
-        val tags = document.select("#tags > div:nth-child(3) > span > a .name")
-        return tags.map { it.cleanTag() }.sorted().joinToString(", ")
-    }
+    fun getTags(document: Document): String =
+        document.getTagNames("Tags").sorted().joinToString(", ")
 
-    fun getNumPages(document: Document): String {
-        val pagesFromField = document
-            .selectFirst("#tags .tag-container.field-name:matchesOwn((?i)^\\s*Pages:?\\s*$)")
-            ?.nextElementSibling()
-            ?.selectFirst("a .name")
-            ?.cleanTag()
+    fun getNumPages(document: Document): String =
+        document.getTagNames("Pages").firstOrNull() ?: "Unknown"
 
-        val pagesFromLegacySelector = document
-            .select("#tags > div:nth-child(8) > span > a .name")
-            .firstOrNull()
-            ?.cleanTag()
-
-        return pagesFromField
-            ?: pagesFromLegacySelector
-            ?: "Unknown"
-    }
+    fun getFavorites(document: Document): String =
+        document.selectFirst("button.fav-btn span.nobold")?.text()?.removeSurrounding("(", ")").orEmpty()
 
     fun getTime(document: Document): Long {
         val timeString = document
@@ -94,6 +70,16 @@ object NHUtils {
             }.getOrNull()
         } ?: 0L
     }
+
+    /**
+     * Values of the `#tags` section with the given heading. Sections are emitted per gallery and
+     * omitted when empty, so positional selectors shift; the heading is the only stable anchor.
+     */
+    private fun Document.getTagNames(fieldName: String): List<String> =
+        select("#tags > div.tag-container.field-name:matchesOwn((?i)^\\s*${Regex.escape(fieldName)}:?\\s*$)")
+            .flatMap { it.select("> span > a .name") }
+            .map { it.cleanTag() }
+            .filter(String::isNotEmpty)
 
     private fun Element.cleanTag(): String = text().replace(Regex("\\(.*\\)"), "").trim()
 }

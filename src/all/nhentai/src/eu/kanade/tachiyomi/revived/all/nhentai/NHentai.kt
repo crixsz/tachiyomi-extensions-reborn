@@ -13,6 +13,7 @@ import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.asObservableSuccess
 import eu.kanade.tachiyomi.network.interceptor.rateLimit
 import eu.kanade.tachiyomi.revived.all.nhentai.NHUtils.getArtists
+import eu.kanade.tachiyomi.revived.all.nhentai.NHUtils.getFavorites
 import eu.kanade.tachiyomi.revived.all.nhentai.NHUtils.getGroups
 import eu.kanade.tachiyomi.revived.all.nhentai.NHUtils.getNumPages
 import eu.kanade.tachiyomi.revived.all.nhentai.NHUtils.getTagDescription
@@ -33,7 +34,6 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
-import org.json.JSONObject
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import rx.Observable
@@ -45,7 +45,7 @@ open class NHentai(
     private val nhLang: String,
 ) : ConfigurableSource, ParsedHttpSource() {
 
-    final override val baseUrl = "https://nhentai.net"
+    final override val baseUrl = "https://nhentai.to"
 
     override val id by lazy { if (lang == "all") 7309872737163460316 else super.id }
 
@@ -97,21 +97,23 @@ open class NHentai(
         addRandomUAPreferenceToScreen(screen)
     }
 
-    override fun latestUpdatesRequest(page: Int) = GET(if (nhLang.isBlank()) "$baseUrl/?page=$page" else "$baseUrl/language/$nhLang/?page=$page", headers)
+    override fun latestUpdatesRequest(page: Int) = GET(if (nhLang.isBlank()) "$baseUrl/go?page=$page" else "$baseUrl/language/$nhLang/?page=$page", headers)
 
-    override fun latestUpdatesSelector() = "#content .container:not(.index-popular) .gallery"
+    override fun latestUpdatesSelector() = ".container.index-container:not(.index-popular) .gallery"
 
     override fun latestUpdatesFromElement(element: Element) = SManga.create().apply {
         setUrlWithoutDomain(element.select("a").attr("href"))
-        title = element.select("a > div").text().replace("\"", "").let {
+        title = element.select(".caption").text().replace("\"", "").let {
             if (displayFullTitle) it.trim() else it.shortenTitle()
         }
         thumbnail_url = element.select(".cover img").first()?.let(::getAbsImageUrl).orEmpty()
     }
 
-    override fun latestUpdatesNextPageSelector() = "#content section.pagination a.next"
+    override fun latestUpdatesNextPageSelector() = "section.pagination a.next"
 
-    override fun popularMangaRequest(page: Int) = GET(if (nhLang.isBlank()) "$baseUrl/search/?q=\"\"&sort=popular&page=$page" else "$baseUrl/language/$nhLang/popular?page=$page", headers)
+    private val nhLangParam = if (nhLang.isBlank()) "" else "&lang=$nhLang"
+
+    override fun popularMangaRequest(page: Int) = GET("$baseUrl/search?q=\"\"$nhLangParam&sort=most-favorited&page=$page", headers)
 
     override fun popularMangaFromElement(element: Element) = latestUpdatesFromElement(element)
 
@@ -139,32 +141,33 @@ open class NHentai(
     override fun searchMangaRequest(page: Int, query: String, filters: FilterList): Request {
         val fixedQuery = query.ifEmpty { "\"\"" }
         val filterList = if (filters.isEmpty()) getFilterList() else filters
-        val nhLangSearch = if (nhLang.isBlank()) "" else "+$nhLang "
         val advQuery = combineQuery(filterList)
-        val favoriteFilter = filterList.findInstance<FavoriteFilter>()
         val isOkayToSort = filterList.findInstance<UploadedFilter>()?.state?.isBlank() ?: true
         val offsetPage =
             filterList.findInstance<OffsetPageFilter>()?.state?.toIntOrNull()?.plus(page) ?: page
 
-        if (favoriteFilter?.state == true) {
+        if (filterList.findInstance<FavoriteFilter>()?.state == true) {
             val url = "$baseUrl/favorites".toHttpUrlOrNull()!!.newBuilder()
                 .addQueryParameter("q", "$fixedQuery $advQuery")
                 .addQueryParameter("page", offsetPage.toString())
 
             return GET(url.toString(), headers)
-        } else {
-            val url = "$baseUrl/search".toHttpUrlOrNull()!!.newBuilder()
-                .addQueryParameter("q", "$fixedQuery $nhLangSearch$advQuery")
-                .addQueryParameter("page", offsetPage.toString())
-
-            if (isOkayToSort) {
-                filterList.findInstance<SortFilter>()?.let { f ->
-                    url.addQueryParameter("sort", f.toUriPart())
-                }
-            }
-
-            return GET(url.toString(), headers)
         }
+
+        val url = "$baseUrl/search".toHttpUrlOrNull()!!.newBuilder()
+            .addQueryParameter("q", "$fixedQuery $advQuery")
+            .addQueryParameter("page", offsetPage.toString())
+        if (nhLang.isNotBlank()) {
+            url.addQueryParameter("lang", nhLang)
+        }
+
+        if (isOkayToSort) {
+            filterList.findInstance<SortFilter>()?.let { f ->
+                url.addQueryParameter("sort", f.toUriPart())
+            }
+        }
+
+        return GET(url.toString(), headers)
     }
 
     private fun combineQuery(filters: FilterList): String {
@@ -197,11 +200,8 @@ open class NHentai(
     }
 
     override fun searchMangaParse(response: Response): MangasPage {
-        if (response.request.url.toString().contains("/login/")) {
-            val document = response.asJsoup()
-            if (document.select(".fa-sign-in").isNotEmpty()) {
-                throw Exception("Log in via WebView to view favorites")
-            }
+        if (response.request.url.encodedPath.contains("/login")) {
+            throw Exception("Log in via WebView to view favorites")
         }
 
         return super.searchMangaParse(response)
@@ -227,7 +227,7 @@ open class NHentai(
                 .plus("$fullTitle\n")
                 .plus("${document.select("div#info h2").text()}\n\n")
                 .plus("Pages: ${getNumPages(document)}\n")
-                .plus("Favorited by: ${document.select("div#info i.fa-heart + span span").text().removeSurrounding("(", ")")}\n")
+                .plus("Favorited by: ${getFavorites(document)}\n")
                 .plus(getTagDescription(document))
             genre = getTags(document)
             update_strategy = UpdateStrategy.ONLY_FETCH_ONCE
@@ -256,45 +256,14 @@ open class NHentai(
     override fun chapterListSelector() = throw UnsupportedOperationException("Not used")
 
     override fun pageListParse(document: Document): List<Page> {
-        parseGalleryApi(document)?.let { (pagePaths, imageCdn) ->
-            val cdnHost = imageCdn ?: "i.nhentai.net"
-            Log.i(TAG, "pageListParse using gallery API, pages=${pagePaths.size}, cdn=$cdnHost")
-            return pagePaths.mapIndexed { index, path ->
-                val imageUrl = "https://$cdnHost/$path".normalizeDuplicateExtension()
-                Page(index, "", imageUrl)
-            }
-        }
+        val thumbs = document.select("div.thumb-container a.gallerythumb > div.thumb > img")
+        if (thumbs.isEmpty()) return emptyList()
 
-        parseGallery(document)?.let { (mediaId, pageTypes, imageCdn) ->
-            // Use the CDN from image_cdn_urls if available, otherwise default to i.nhentai.net
-            val cdnHost = imageCdn ?: "i.nhentai.net"
-            Log.i(TAG, "pageListParse using legacy _gallery parser, pages=${pageTypes.size}, cdn=$cdnHost")
-
-            return pageTypes.mapIndexed { index, type ->
-                val imageUrl = "https://$cdnHost/galleries/$mediaId/${index + 1}.${type.toExtension()}".normalizeDuplicateExtension()
-                Page(index, "", imageUrl)
-            }
-        }
-
-        // Fallback to legacy media_server parsing and thumbnail transformation
-        val script = document.selectFirst("script:containsData(media_server)")?.data()
-        val mediaServer = script?.let { Regex("""media_server\s*:\s*(\d+)""").find(it)?.groupValues?.get(1) }
-        Log.i(TAG, "pageListParse using thumbnail fallback, mediaServer=${mediaServer ?: "none"}")
-
-        return document.select("div.thumbs a > img").mapIndexed { i, img ->
-            val thumbUrl = getAbsImageUrl(img)
-            val imageUrl = if (mediaServer != null) {
-                thumbUrl
-                    .replace("t.nh", "i.nh")
-                    .replace("t\\d+.nh".toRegex(), "i$mediaServer.nh")
-                    .replace("t.", ".")
-            } else {
-                thumbUrl
-                    .replace("//t", "//i")
-                    .replace(Regex("/(\\d+)t\\."), "/$1.")
-            }
-
-            Page(i, "", imageUrl.normalizeDuplicateExtension())
+        // nhentai.to serves full pages from the same CDN path as the thumbnails, without the
+        // "t" suffix on the file name: galleries/<media_id>/12t.webp -> galleries/<media_id>/12.webp
+        return thumbs.mapIndexed { index, img ->
+            val pageUrl = getAbsImageUrl(img).replace(PAGE_THUMB_SUFFIX) { it.groupValues[1] + "." + it.groupValues[2] }
+            Page(index, "", pageUrl)
         }
     }
 
@@ -339,10 +308,9 @@ open class NHentai(
     private class SortFilter : UriPartFilter(
         "Sort By",
         arrayOf(
-            Pair("Popular: All Time", "popular"),
-            Pair("Popular: Week", "popular-week"),
-            Pair("Popular: Today", "popular-today"),
-            Pair("Recent", "date"),
+            Pair("Most Favorited", "most-favorited"),
+            Pair("Newest", "newest"),
+            Pair("Most Liked", "most-liked"),
         ),
     )
 
@@ -352,81 +320,6 @@ open class NHentai(
     }
 
     private inline fun <reified T> Iterable<*>.findInstance() = find { it is T } as? T
-
-    private fun parseGallery(document: Document): Triple<String, List<String>, String?>? {
-        val galleryScript = document.selectFirst("script:containsData(_gallery)")?.data() ?: return null
-        val galleryJson = galleryRegex.find(galleryScript)?.groupValues?.get(1) ?: return null
-        // Unescape the JavaScript string literal to get valid JSON
-        val unescapedJson = unescapeJavaScript(galleryJson)
-        val gallery = JSONObject(unescapedJson)
-
-        val mediaId = gallery.getString("media_id")
-        val pageTypes = gallery.getJSONObject("images").getJSONArray("pages").let { pages ->
-            (0 until pages.length()).map { idx: Int -> pages.getJSONObject(idx).getString("t") }
-        }
-
-        val imageCdn = parseImageCdn(document)
-
-        return Triple(mediaId, pageTypes, imageCdn)
-    }
-
-    private fun unescapeJavaScript(input: String): String {
-        val sb = StringBuilder()
-        var i = 0
-        while (i < input.length) {
-            if (input[i] == '\\' && i + 1 < input.length) {
-                when (input[i + 1]) {
-                    'u' -> {
-                        // Unicode escape: \uXXXX
-                        if (i + 5 < input.length) {
-                            val hex = input.substring(i + 2, i + 6)
-                            try {
-                                sb.append(hex.toInt(16).toChar())
-                                i += 6
-                                continue
-                            } catch (e: NumberFormatException) {
-                                // Invalid hex, treat as literal
-                            }
-                        }
-                    }
-                    'n' -> { sb.append('\n'); i += 2; continue }
-                    't' -> { sb.append('\t'); i += 2; continue }
-                    'r' -> { sb.append('\r'); i += 2; continue }
-                    'b' -> { sb.append('\b'); i += 2; continue }
-                    'f' -> { sb.append('\u000C'); i += 2; continue }
-                    '"' -> { sb.append('"'); i += 2; continue }
-                    '\'' -> { sb.append('\''); i += 2; continue }
-                    '\\' -> { sb.append('\\'); i += 2; continue }
-                    '/' -> { sb.append('/'); i += 2; continue }
-                }
-            }
-            sb.append(input[i])
-            i++
-        }
-        return sb.toString()
-    }
-
-    private fun parseImageCdn(document: Document): String? {
-        val cdnScript = document.selectFirst("script:containsData(_n_app)")?.data() ?: return null
-        val match = Regex("""image_cdn_urls\s*:\s*\[\s*"([^"]+)"""").find(cdnScript) ?: return null
-        return match.groupValues[1]
-    }
-
-    private fun parseGalleryApi(document: Document): Pair<List<String>, String?>? {
-        val script = document.selectFirst("script[data-url^=/api/v2/galleries/]")?.data() ?: return null
-        val responseJson = JSONObject(script)
-        if (responseJson.optInt("status") != 200) return null
-
-        val gallery = JSONObject(responseJson.getString("body"))
-        val pages = gallery.optJSONArray("pages") ?: return null
-        val pagePaths = (0 until pages.length()).mapNotNull { idx ->
-            pages.optJSONObject(idx)?.optString("path")?.takeIf(String::isNotBlank)
-        }
-
-        if (pagePaths.isEmpty()) return null
-
-        return Pair(pagePaths, parseImageCdn(document))
-    }
 
     private fun getAbsImageUrl(img: Element): String {
         val dataSrc = img.attr("abs:data-src")
@@ -441,17 +334,10 @@ open class NHentai(
     private fun String.normalizeDuplicateExtension(): String =
         replace(Regex("""\.(jpg|jpeg|png|gif|webp)\.\1(?=($|[?#]))""", RegexOption.IGNORE_CASE), ".$1")
 
-    private fun String.toExtension(): String = when (this) {
-        "p" -> "png"
-        "g" -> "gif"
-        "w" -> "webp"
-        else -> "jpg"
-    }
-
     companion object {
         private const val TAG = "NHentai"
         const val PREFIX_ID_SEARCH = "id:"
         private const val TITLE_PREF = "Display manga title as:"
-        private val galleryRegex = Regex("""_gallery\s*=\s*JSON\.parse\("(.+?)"\)""", RegexOption.DOT_MATCHES_ALL)
+        private val PAGE_THUMB_SUFFIX = Regex("""(\d+)t\.(webp|jpg|jpeg|png|gif)$""", RegexOption.IGNORE_CASE)
     }
 }

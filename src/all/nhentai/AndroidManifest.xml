@@ -14,7 +14,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
 
                 <data
-                    android:host="nhentai.net"
+                    android:host="nhentai.to"
                     android:pathPattern="/g/..*"
                     android:scheme="https" />
             </intent-filter>
